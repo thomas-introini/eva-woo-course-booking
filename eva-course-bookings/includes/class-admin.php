@@ -1723,6 +1723,7 @@ class Admin
     {
         return array(
             'lead_time_days' => 0,
+            'no_dates_gift_message' => 'Puoi acquistare il corso anche senza scegliere una data. Se è un regalo, il destinatario potrà prenotare in seguito.',
         );
     }
 
@@ -1767,6 +1768,10 @@ class Admin
 
         if (isset($input['lead_time_days'])) {
             $output['lead_time_days'] = max(0, absint($input['lead_time_days']));
+        }
+
+        if (isset($input['no_dates_gift_message'])) {
+            $output['no_dates_gift_message'] = sanitize_textarea_field($input['no_dates_gift_message']);
         }
 
         return $output;
@@ -1816,6 +1821,14 @@ class Admin
                             <input type="number" id="lead_time_days" name="settings[lead_time_days]" min="0" step="1"
                                 value="<?php echo esc_attr($settings['lead_time_days']); ?>">
                             <p class="description">0 = nessun limite.</p>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th><label for="no_dates_gift_message">Messaggio quando non ci sono date</label></th>
+                        <td>
+                            <textarea id="no_dates_gift_message" name="settings[no_dates_gift_message]" class="large-text" rows="3"
+                                aria-describedby="no_dates_gift_message_help"><?php echo esc_textarea($settings['no_dates_gift_message']); ?></textarea>
+                            <p class="description" id="no_dates_gift_message_help">Compare quando non ci sono date disponibili e il corso si può acquistare senza sceglierne una. Lascia vuoto per nascondere il messaggio.</p>
                         </td>
                     </tr>
                 </table>
@@ -2090,7 +2103,7 @@ class Admin
         $sanitized_colors = $this->sanitize_color_settings($colors);
         update_option('eva_course_bookings_colors', $sanitized_colors);
 
-        $settings = isset($_POST['settings']) ? (array) $_POST['settings'] : array();
+        $settings = isset($_POST['settings']) ? wp_unslash((array) $_POST['settings']) : array();
         $sanitized_settings = $this->sanitize_booking_settings($settings);
         update_option('eva_course_bookings_settings', $sanitized_settings);
 

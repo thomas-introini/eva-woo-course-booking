@@ -227,8 +227,15 @@ class Frontend
         $available_dates = $this->filter_dates_by_lead_time($available_dates);
 
         $has_dates = ! empty($available_dates);
+        $can_skip_slot = Plugin::is_course_skip_slot_enabled($product_id);
         if (! $has_dates) {
-            $this->render_no_slots_notice(false);
+            $message = $can_skip_slot
+                ? Admin::get_booking_settings()['no_dates_gift_message']
+                : 'Contattaci per informazioni sulle prossime date disponibili.';
+
+            if ('' !== $message) {
+                echo '<p class="eva-course-no-dates-message">' . nl2br(esc_html($message)) . '</p>';
+            }
         }
 
 ?>
@@ -242,7 +249,7 @@ class Frontend
                 <input type="hidden" name="eva_slot_end" id="eva-slot-end" value="">
                 <input type="hidden" name="eva_skip_slot" id="eva-skip-slot" value="">
 
-                <?php if (Plugin::is_course_skip_slot_enabled($product_id)) : ?>
+                <?php if ($can_skip_slot) : ?>
                 <!-- Skip slot option for gifts -->
                 <div class="eva-skip-slot-option">
                     <label class="eva-skip-slot-label">
@@ -292,12 +299,6 @@ class Frontend
                         Inserisci un'email valida per il destinatario.
                     </div>
                 </div>
-                <?php endif; ?>
-
-                <?php if (! $has_dates) : ?>
-                    <p class="eva-skip-slot-description" style="margin: 0;">
-                        Al momento non ci sono date disponibili. Puoi procedere all'acquisto e scegliere la data in seguito.
-                    </p>
                 <?php endif; ?>
 
                 <!-- Date picker -->

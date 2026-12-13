@@ -4,6 +4,7 @@
  * Temporary products, slots, settings, and request/cart state are restored.
  */
 
+use Eva_Course_Bookings\Admin;
 use Eva_Course_Bookings\Plugin;
 
 if (! defined('WP_CLI') || ! WP_CLI || ! class_exists(Plugin::class)) {
@@ -84,7 +85,7 @@ $disable_auto = null;
 $relocate = null;
 
 try {
-    update_option('eva_course_bookings_settings', array_merge((array) $saved_settings, array('lead_time_days' => 2)));
+    update_option('eva_course_bookings_settings', array('lead_time_days' => 2));
     WC()->session = new WC_Session_Handler();
     WC()->cart = new WC_Cart();
     WC()->cart->get_cart();
@@ -140,7 +141,22 @@ try {
 
     $GLOBALS['post'] = get_post($gift->get_id());
     $gift_markup = $render('woocommerce_before_add_to_cart_button');
-    $check(str_contains($gift_markup, 'id="eva-skip-slot-checkbox"') && str_contains($gift_markup, 'Nessuna data disponibile'), 'Automatic opt-out must be product-specific and retain enabled skip controls and empty-slot notices.');
+    $check(str_contains($gift_markup, 'id="eva-skip-slot-checkbox"'), 'Automatic opt-out must be product-specific and retain enabled skip controls.');
+    $check(str_contains($gift_markup, Admin::get_default_settings()['no_dates_gift_message']) && ! str_contains($gift_markup, 'eva-no-slots-notice'), 'Existing settings must show the default gift message without the red card.');
+
+    $gift_message = "<strong>Acquista il corso come regalo.</strong>\nScegli la data dopo l'acquisto & contattaci.";
+    $settings = $plugin->admin->sanitize_booking_settings(array('lead_time_days' => 2, 'no_dates_gift_message' => $gift_message));
+    update_option('eva_course_bookings_settings', $settings);
+    $gift_markup = $render('woocommerce_before_add_to_cart_button');
+    $check(str_contains($gift_markup, 'Acquista il corso come regalo.<br') && str_contains($gift_markup, '&amp; contattaci.') && ! str_contains($gift_markup, '<strong>Acquista'), 'The saved gift message must preserve line breaks and render as plain text.');
+    $check(! str_contains($render('eva_course_bookings_render_booking_selector', $course->get_id()), 'eva-course-no-dates-message'), 'Courses with dates must hide the no-dates message.');
+    $no_skip_markup = $render('eva_course_bookings_render_booking_selector', $make_product('Booking selector course without dates')->get_id());
+    $check(str_contains($no_skip_markup, 'Contattaci per informazioni') && ! str_contains($no_skip_markup, 'eva-no-slots-notice') && ! str_contains($no_skip_markup, 'Acquista il corso come regalo.'), 'Courses that require a date must show contact information instead of gift instructions.');
+
+    $settings['no_dates_gift_message'] = '';
+    update_option('eva_course_bookings_settings', $settings);
+    $gift_markup = $render('woocommerce_before_add_to_cart_button');
+    $check(! str_contains($gift_markup, 'eva-course-no-dates-message') && str_contains($gift_markup, 'id="eva-skip-slot-checkbox"'), 'An empty message must hide the notice while retaining the gift controls.');
     $GLOBALS['post'] = get_post($ordinary->get_id());
     $check('' === $render('woocommerce_before_add_to_cart_button') && '' === $render('eva_course_bookings_render_booking_selector', $ordinary->get_id()), 'Non-course products must never render a selector.');
     $check($default === $render('eva_course_bookings_render_booking_selector', $course->get_id()), 'An explicit product ID must override the current post.');
