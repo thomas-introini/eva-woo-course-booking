@@ -67,8 +67,10 @@ class Woo_Integration
         add_action('woocommerce_order_status_failed', array($this, 'release_seats_on_cancel'));
 
         // Order display.
+        add_filter('woocommerce_hidden_order_itemmeta', array($this, 'hide_internal_order_item_meta'));
         add_filter('woocommerce_order_item_display_meta_key', array($this, 'format_order_item_meta_key'), 10, 3);
         add_filter('woocommerce_order_item_display_meta_value', array($this, 'format_order_item_meta_value'), 10, 3);
+        add_action('woocommerce_after_order_itemmeta', array($this, 'display_order_item_gift_note'), 10, 2);
 
         // Thank you page.
         add_action('woocommerce_thankyou', array($this, 'display_thankyou_slot_info'), 5);
@@ -78,6 +80,7 @@ class Woo_Integration
 
         // Emails.
         add_action('woocommerce_email_order_details', array($this, 'add_email_slot_info'), 5, 4);
+        add_action('woocommerce_email_order_details', array($this, 'add_email_gift_delivery_info'), 6, 4);
         add_filter('woocommerce_email_enabled_customer_completed_order', array($this, 'filter_completed_order_email_enabled'), 10, 2);
 
         // Store API cart item schema for Block Checkout.
@@ -616,6 +619,23 @@ class Woo_Integration
         }
     }
 
+    public function hide_internal_order_item_meta($hidden)
+    {
+        return array_merge($hidden, array(
+            '_eva_slot_id',
+            '_eva_seats_reserved',
+            '_eva_gift_data',
+            '_eva_gift_error',
+            '_eva_gift_history',
+            '_eva_gift_last_attempt',
+            Gift_Delivery::SENT_PDF_META,
+            '_eva_experience_selection_mode',
+            '_eva_experience_purchase_mode',
+            '_eva_experience_coffee_id',
+            '_eva_experience_coffee_name',
+        ));
+    }
+
     /**
      * Format order item meta key for display.
      *
@@ -637,6 +657,12 @@ class Woo_Integration
                 return 'Stato prenotazione';
             case '_eva_gift_email':
                 return 'Email destinatario';
+            case '_eva_gift_due':
+                return 'Invio richiesto';
+            case '_eva_gift_status':
+                return 'Stato invio';
+            case '_eva_gift_sent_at':
+                return 'Inviato il';
         }
 
         return $display_key;
@@ -669,7 +695,33 @@ class Woo_Integration
             return $meta->value;
         }
 
+        if ('_eva_gift_due' === $meta->key) {
+            $gift = (array) $item->get_meta('_eva_gift_data');
+            return 'now' === ($gift['mode'] ?? '') ? 'Dopo il pagamento' : wp_date('d/m/Y H:i', (int) $meta->value);
+        }
+
+        if ('_eva_gift_status' === $meta->key) {
+            return Gift_Admin::statuses()[$meta->value] ?? $display_value;
+        }
+
+        if ('_eva_gift_sent_at' === $meta->key) {
+            return wp_date('d/m/Y H:i', (int) $meta->value);
+        }
+
         return $display_value;
+    }
+
+    public function display_order_item_gift_note($item_id, $item)
+    {
+        if (! $item instanceof \WC_Order_Item_Product) {
+            return;
+        }
+
+        $gift = (array) $item->get_meta('_eva_gift_data');
+        $note = $gift['note'] ?? '';
+        if (is_string($note) && '' !== $note) {
+            echo '<p class="view"><strong>Messaggio regalo:</strong> ' . nl2br(esc_html($note)) . '</p>';
+        }
     }
 
     /**
@@ -834,6 +886,41 @@ class Woo_Integration
                 </tbody>
             </table>
 <?php
+        }
+    }
+
+    public function add_email_gift_delivery_info($order, $sent_to_admin, $plain_text, $email)
+    {
+        if ($sent_to_admin || ! $email || ! in_array($email->id, array('eva_course_completed_order', 'customer_completed_order'), true)) {
+            return;
+        }
+
+        foreach ($order->get_items() as $item) {
+            $gift = (array) $item->get_meta('_eva_gift_data');
+            $due = (int) $item->get_meta('_eva_gift_due');
+            $status = $item->get_meta('_eva_gift_status');
+            // WooCommerce can send the completion email before the status change queues the voucher.
+            if ('scheduled' !== ($gift['mode'] ?? '') || $due <= time() || ! in_array($status, array('awaiting_payment', 'scheduled'), true)) {
+                continue;
+            }
+
+            try {
+                $timezone = new \DateTimeZone($gift['timezone'] ?? wp_timezone_string());
+            } catch (\Throwable $error) {
+                $timezone = wp_timezone();
+            }
+            $message = sprintf(
+                /* translators: 1: Course name, 2: Voucher delivery date, 3: Voucher delivery time. */
+                __('Il buono regalo per «%1$s» verrà inviato il %2$s alle %3$s.', 'eva-course-bookings'),
+                $item->get_name(),
+                wp_date('d/m/Y', $due, $timezone),
+                wp_date('H:i', $due, $timezone)
+            );
+            if ($plain_text) {
+                echo "\n" . wp_strip_all_tags($message) . "\n";
+            } else {
+                echo '<p>' . esc_html($message) . '</p>';
+            }
         }
     }
 

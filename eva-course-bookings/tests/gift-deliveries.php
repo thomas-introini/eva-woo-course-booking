@@ -482,6 +482,20 @@ try {
     $order->payment_complete();
     $fresh($item);
     $check('scheduled' === $item->get_meta('_eva_gift_status'), 'Paid Processing gifts must become scheduled.');
+    $item->add_meta_data('_eva_experience_selection_mode', 'roastery');
+    $item->add_meta_data('_eva_experience_purchase_mode', 'gift');
+    $item->add_meta_data('Caffè', 'Scelgo in torrefazione');
+    $item->add_meta_data('Esperienza', 'È un regalo');
+    $item->save_meta_data();
+    $item_id = $item->get_id();
+    ob_start();
+    include WC_ABSPATH . 'includes/admin/meta-boxes/views/html-order-item-meta.php';
+    do_action('woocommerce_after_order_itemmeta', $item_id, $item, $product);
+    $order_item_html = ob_get_clean();
+    $check(str_contains($order_item_html, 'Invio richiesto:') && str_contains($order_item_html, (new DateTimeImmutable($date))->format('d/m/Y') . ' 08:00'), 'WooCommerce order details must show a readable gift delivery time.');
+    $check(str_contains($order_item_html, 'Stato invio:') && str_contains($order_item_html, 'Programmato'), 'WooCommerce order details must show a readable gift status.');
+    $check(str_contains($order_item_html, 'Scelgo in torrefazione') && str_contains($order_item_html, 'È un regalo') && ! str_contains($order_item_html, '_eva_experience_'), 'WooCommerce order details must show only the readable experience fields.');
+    $check(str_contains($order_item_html, 'Messaggio regalo:</strong> ' . nl2br(esc_html($data['note']))), 'WooCommerce order details must show the saved gift note with its line breaks.');
     $check($pending_gifts + 1 === $gift_badge_count(), 'The gift tab badge must count scheduled sends independently of delivery filters.');
     $action_id = as_next_scheduled_action(Gift_Delivery::HOOK, array($order->get_id(), $item->get_id()), Gift_Delivery::GROUP);
     $check((int) $action_id === (int) $item->get_meta('_eva_gift_due'), 'Requested delivery time must be scheduled exactly.');
@@ -511,10 +525,14 @@ try {
     $check('sent' === $item->get_meta('_eva_gift_status') && $item->get_meta('_eva_gift_sent_at') > 0, 'Successful send must record timestamp.');
     $check($pending_gifts === $gift_badge_count(), 'Successfully sent gifts must leave the pending badge.');
     $check(1 === count($mails) && in_array('recipient@example.test', (array) $mails[0]['to'], true), 'Gift email must go only to its recipient.');
-    $check(strpos($mails[0]['message'], 'PRIVATE BILLING ADDRESS') === false && strpos($mails[0]['message'], 'Marco &amp; amici') !== false, 'Gift email must show the sender and protect billing details.');
+    $check(strpos($mails[0]['message'], 'PRIVATE BILLING ADDRESS') === false && strpos($mails[0]['message'], 'Mittente del regalo: Marco &amp; amici') !== false, 'Gift email must show the sender and protect billing details.');
+    $check(strpos($mails[0]['message'], 'per 2 partecipanti.') !== false, 'Gift emails must use plural wording for multiple participants.');
     $check(strpos($mails[0]['message'], $header_logo()) !== false && strpos($mails[0]['message'], 'Giulia Rossi') === false, 'Actual gift emails must include the saved WooCommerce logo and real gift details.');
     remove_filter('pre_option_woocommerce_email_header_image', $header_logo);
     $check(1 === count($mails[0]['pdf_bytes']) && strncmp($mails[0]['pdf_bytes'][0], '%PDF-', 5) === 0, 'Email must attach a real PDF.');
+    $pdf_key = Gift_Delivery::SENT_PDF_OPTION_PREFIX . $item->get_id();
+    $check(base64_decode(get_option($pdf_key), true) === $mails[0]['pdf_bytes'][0] && 'yes' === $item->get_meta(Gift_Delivery::SENT_PDF_META), 'The retained PDF must match the email attachment byte for byte.');
+    $check(! array_key_exists($pdf_key, wp_load_alloptions()), 'Sent PDF copies must not be loaded on unrelated requests.');
     $check(! as_has_scheduled_action(Gift_Delivery::HOOK, array($order->get_id(), $item->get_id()), Gift_Delivery::GROUP), 'Manual success must cancel the scheduled job.');
     $check(is_wp_error($service->send($order->get_id(), $item->get_id(), true)) && 1 === count($mails), 'Sent gifts must never be sent twice.');
     foreach ($temporary_files as $file) { $check(! file_exists($file), 'Temporary attachments must be deleted.'); }
@@ -539,6 +557,8 @@ try {
     $check(strpos($sent_content, '0.200 0.400 0.600 rg') !== false, 'Actual email attachments must use the saved course text colors.');
     $check(strpos($sent_content, mb_convert_encoding('Riferimento prenotazione:', 'UTF-16BE', 'UTF-8')) === false && strpos($sent_content, mb_convert_encoding('Partecipanti:', 'UTF-16BE', 'UTF-8')) === false, 'Actual email attachments must respect the product’s excluded components.');
     update_post_meta($second_product->get_id(), Voucher_Pdf::LAYOUT_META, $large_fields);
+    $large_pdf_key = Gift_Delivery::SENT_PDF_OPTION_PREFIX . $large_item->get_id();
+    $check(base64_decode(get_option($large_pdf_key), true) === $mails[0]['pdf_bytes'][0], 'Later layout changes must leave the saved copy intact.');
 
     $purchased_data = array_merge($data, array('note' => str_repeat('Auguri! ', 40) . "\nUno\nDue\nTre"));
     list($purchased_order, $purchased_item) = $make_order($product, $purchased_data, time() + DAY_IN_SECONDS);
@@ -552,6 +572,8 @@ try {
     $check(is_wp_error($service->send($failed_order->get_id(), $failed_item->get_id(), true)), 'Transport rejection must fail.');
     $fresh($failed_item);
     $check('failed' === $failed_item->get_meta('_eva_gift_status') && ! $failed_item->get_meta('_eva_gift_sent_at'), 'Failed sends must not have a sent timestamp.');
+    $failed_pdf_key = Gift_Delivery::SENT_PDF_OPTION_PREFIX . $failed_item->get_id();
+    $check(false === get_option($failed_pdf_key) && ! $failed_item->get_meta(Gift_Delivery::SENT_PDF_META), 'Rejected sends must not leave a sent PDF.');
     $check($pending_gifts === $gift_badge_count(), 'Failed gifts awaiting manual retry must not count as scheduled sends.');
     $alerts = array_filter($mails, static function ($mail) { return in_array('alerts@example.test', (array) $mail['to'], true); });
     $check(1 === count($alerts), 'Each failed attempt must notify the configured address once.');
@@ -560,6 +582,16 @@ try {
     $check(true === $service->send($failed_order->get_id(), $failed_item->get_id(), true), 'Manual retry must succeed after fixing transport.');
     $fresh($failed_item);
     $check(2 === count($failed_item->get_meta('_eva_gift_history')), 'Failure and retry history must remain available.');
+    $check('yes' === $failed_item->get_meta(Gift_Delivery::SENT_PDF_META) && false !== get_option($failed_pdf_key), 'Successful retries must save the attachment.');
+
+    list($unsaved_order, $unsaved_item) = $make_order($product, $data, time() + DAY_IN_SECONDS);
+    $unsaved_order->payment_complete();
+    $block_archive = 'pre_update_option_' . Gift_Delivery::SENT_PDF_OPTION_PREFIX . $unsaved_item->get_id();
+    add_filter($block_archive, '__return_false');
+    $mails = array();
+    $result = $service->send($unsaved_order->get_id(), $unsaved_item->get_id(), true);
+    remove_filter($block_archive, '__return_false');
+    $check(is_wp_error($result) && 1 === count($mails) && in_array('alerts@example.test', (array) $mails[0]['to'], true), 'An archive failure must be reported before the recipient is emailed.');
 
     list($alert_order, $alert_item) = $make_order($product, $data, time() + DAY_IN_SECONDS);
     $alert_order->payment_complete();
@@ -591,7 +623,8 @@ try {
     $refund_order = wc_get_order($refund_order->get_id());
     $check(1 === Gift_Delivery::remaining($refund_order, $refund_order->get_item($refund_item->get_id())), 'Partial refunds must reduce voucher participants.');
     $mails = array();
-    $check(true === $service->send($refund_order->get_id(), $refund_item->get_id(), true) && strpos($mails[0]['message'], 'per 1 partecipanti') !== false, 'Partially refunded voucher must cover only remaining participants.');
+    $check(true === $service->send($refund_order->get_id(), $refund_item->get_id(), true) && strpos($mails[0]['message'], 'per 1 partecipante.') !== false, 'Partially refunded voucher must cover only remaining participants and use singular wording.');
+    $check(strpos($email->get_content_plain(), 'per 1 partecipante.') !== false, 'Plain gift emails must use singular wording for one participant.');
     list($full_order, $full_item) = $make_order($product, $data, time() + DAY_IN_SECONDS);
     $full_order->payment_complete();
     $refund = wc_create_refund(array('order_id' => $full_order->get_id(), 'amount' => 0, 'line_items' => array($full_item->get_id() => array('qty' => 2, 'refund_total' => 0, 'refund_tax' => array()))));
@@ -610,6 +643,7 @@ try {
     $email->recipient = 'recipient@example.test';
     $plain = $email->get_content_plain();
     $check(strpos($plain, get_permalink($page_id)) !== false && strpos($plain, $data['note']) !== false && strpos($plain, 'PRIVATE BILLING ADDRESS') === false, 'Plain email must contain the booking link and note without billing information.');
+    $check(strpos($plain, 'per 2 partecipanti.') !== false && strpos($plain, 'Mittente del regalo: Marco & amici') !== false, 'Plain gift emails must use plural wording and show the sender.');
 
     $invalid_pdf = false;
     try { Voucher_Pdf::render($product->get_id(), $data, null, $product->get_id()); } catch (Throwable $error) { $invalid_pdf = true; }
@@ -654,6 +688,7 @@ try {
     $_GET = array('gift_status' => 'sent');
     ob_start(); $plugin->gift_admin->render_deliveries(); $html = ob_get_clean();
     $check(strpos($html, 'Invii regalo') !== false && strpos($html, 'recipient@example.test') !== false && strpos($html, 'eva_voucher_send') === false, 'Sent history must render without a send button.');
+    $check(strpos($html, 'eva_voucher_sent_pdf') !== false && strpos($html, 'eva_voucher_preview') !== false, 'Delivery history must offer the archived PDF and the current preview.');
     $_GET['voucher_product_id'] = $product->get_id();
     ob_start(); $plugin->gift_admin->render_settings(); $html = ob_get_clean();
     $check(strpos($html, 'voucher[fields][note][x]') !== false && strpos($html, 'eva-voucher-preview') !== false && strpos($html, 'alerts@example.test') !== false, 'Layout, preview, and notification settings must render.');
@@ -665,26 +700,37 @@ try {
     };
     add_filter('wp_die_handler', $stop_die, PHP_INT_MAX);
     try {
-        foreach (array('preview', 'save_settings', 'save_course', 'dimensions', 'send') as $method) {
+        foreach (array('preview', 'sent_pdf', 'save_settings', 'save_course', 'dimensions', 'send') as $method) {
             $denied = false;
             try { $plugin->gift_admin->$method(); } catch (RuntimeException $error) { $denied = 'gift-test-access-denied' === $error->getMessage(); }
             $check($denied, 'Unauthorized ' . $method . ' must be blocked.');
         }
         wp_set_current_user($admin[0]->ID);
-        $_REQUEST = array('_wpnonce' => 'invalid');
-        foreach (array('preview', 'save_settings', 'save_course', 'dimensions', 'send') as $method) {
+        $_REQUEST = array('_wpnonce' => 'invalid', 'eva_sent_pdf_nonce' => 'invalid');
+        foreach (array('preview', 'sent_pdf', 'save_settings', 'save_course', 'dimensions', 'send') as $method) {
             $denied = false;
             ob_start();
             try { $plugin->gift_admin->$method(); } catch (RuntimeException $error) { $denied = 'gift-test-access-denied' === $error->getMessage(); } finally { ob_end_clean(); }
             $check($denied, 'Invalid nonce must block ' . $method . '.');
         }
+        $_POST = array('order_id' => $large_order->get_id(), 'item_id' => $item->get_id());
+        $_REQUEST = array('eva_sent_pdf_nonce' => wp_create_nonce('eva_sent_gift_pdf_' . $item->get_id()));
+        $denied = false;
+        try { $plugin->gift_admin->sent_pdf(); } catch (RuntimeException $error) { $denied = 'gift-test-access-denied' === $error->getMessage(); }
+        $check($denied, 'An order ID must not unlock an attachment from another order.');
     } finally {
         remove_filter('wp_die_handler', $stop_die, PHP_INT_MAX);
     }
+    \WC_Privacy_Erasers::remove_order_personal_data($failed_order);
+    $check(false === get_option($failed_pdf_key) && ! $fresh($failed_item)->get_meta(Gift_Delivery::SENT_PDF_META), 'Erasing order personal data must remove saved PDFs and their links.');
+    $large_item->delete(true);
+    $check(false === get_option($large_pdf_key), 'Deleting an order item must remove its saved PDF.');
+    $order->delete(true);
+    $check(false === get_option($pdf_key), 'Permanently deleting an order must remove its saved PDF.');
     WP_CLI::success('Independent product layouts, PDF dimensions, gift validation, PDFs, checkout, scheduling, payment, manual sends, errors, recovery, privacy, and history passed (' . ($mode ?: 'current storage') . ').');
 } finally {
     remove_action('w3tc_flush_post', $capture_cache_purge, 10);
-    foreach (array_reverse($orders) as $order) { $service->cancel_order_jobs($order->get_id()); $order->delete(true); }
+    foreach (array_reverse($orders) as $order) { if ($order->get_id()) { $service->cancel_order_jobs($order->get_id()); $order->delete(true); } }
     foreach (array_reverse($posts) as $id) { 'attachment' === get_post_type($id) ? wp_delete_attachment($id, true) : wp_delete_post($id, true); }
     foreach (array(Voucher_Pdf::OPTION => $saved_vouchers, 'woocommerce_eva_course_gift_settings' => $saved_email_settings, 'woocommerce_eva_course_completed_order_settings' => $saved_completed) as $key => $value) {
         false === $value ? delete_option($key) : update_option($key, $value);

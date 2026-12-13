@@ -171,7 +171,7 @@ Failures stop automatic sending and notify the configured administrator address 
 
 Cancelled, failed, or fully refunded purchases do not send unsent vouchers. Partial quantity refunds reduce participants on the voucher. Successfully sent emails cannot be withdrawn. Plugin updates/deactivation retain history; the five-minute reconciliation job restores missing unsent queue jobs after reactivation or an outage. It does not retry known failed sends.
 
-“Inviato” and its timestamp mean that the configured WordPress mail transport **accepted the message**. Inbox delivery and later bounces require mail-provider tracking. Personalized attachments are generated in private temporary storage, deleted after each attempt, and never published in the media library.
+“Inviato” and its timestamp mean that the configured WordPress mail transport **accepted the message**. Inbox delivery and later bounces require mail-provider tracking. Use **PDF inviato** in **Invii regalo** to open the exact attachment retained for a successful send. The copy is stored privately in the WordPress database and removed when the order is permanently deleted or its personal data is erased. **Anteprima** renders the current layout and remains available for earlier sends. The temporary file used to attach the PDF is deleted after each attempt.
 
 #### Reliable cron and installation requirements
 
@@ -422,6 +422,17 @@ For compatibility with caching plugins, slots are loaded via AJAX on the fronten
 Gift fields are rendered in the product page HTML. Saving a course's voucher configuration purges that product page from W3 Total Cache when it is active. If an existing cached page still shows only the recipient email after assigning a PDF, purge the product URL in W3 Total Cache and any separate CDN/page cache.
 
 ## Changelog
+
+### 1.4.20
+
+- Confirm the scheduled gift voucher delivery date in the buyer's completed-order email
+- Show readable course details and the gift message on the WooCommerce order screen
+- Keep the exact PDF attachment from successful gift sends available under **Invii regalo**
+- Clarify the sender and use singular or plural participant wording in gift emails
+
+### 1.4.19
+
+- Customize the message shown when a course has no dates and can still be purchased
 
 ### 1.4.18
 

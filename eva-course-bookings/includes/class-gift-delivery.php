@@ -9,6 +9,8 @@ class Gift_Delivery
     const HOOK = 'eva_send_gift_voucher';
     const GROUP = 'eva-course-gifts';
     const RECONCILE = 'eva_reconcile_gift_vouchers';
+    const SENT_PDF_META = '_eva_gift_pdf_saved';
+    const SENT_PDF_OPTION_PREFIX = 'eva_sent_gift_pdf_';
     const NOTE_MAX_LENGTH = 150;
     const NOTE_MAX_BREAKS = 2;
 
@@ -21,6 +23,10 @@ class Gift_Delivery
         add_action('action_scheduler_init', array($this, 'init_queue'));
         add_action(self::RECONCILE, array($this, 'reconcile'));
         add_action('woocommerce_before_delete_order', array($this, 'cancel_order_jobs'));
+        add_action('woocommerce_before_delete_order', array($this, 'delete_order_pdfs'));
+        add_action('woocommerce_delete_order_items', array($this, 'delete_order_pdfs'));
+        add_action('woocommerce_delete_order_item', array($this, 'delete_sent_pdf'));
+        add_action('woocommerce_privacy_remove_order_personal_data', array($this, 'delete_order_pdfs'));
     }
 
     public static function enabled($product_id)
@@ -173,6 +179,25 @@ class Gift_Delivery
         }
     }
 
+    public function delete_sent_pdf($item_id)
+    {
+        delete_option(self::SENT_PDF_OPTION_PREFIX . $item_id);
+    }
+
+    public function delete_order_pdfs($order_id)
+    {
+        $order = wc_get_order($order_id);
+        if ($order) {
+            foreach ($order->get_items() as $item) {
+                if ($item->get_meta('_eva_gift_status')) {
+                    $this->delete_sent_pdf($item->get_id());
+                    $item->delete_meta_data(self::SENT_PDF_META);
+                    $item->save_meta_data();
+                }
+            }
+        }
+    }
+
     public function reconcile()
     {
         global $wpdb;
@@ -230,6 +255,7 @@ class Gift_Delivery
         $item->save_meta_data();
         $path = null;
         $accepted = false;
+        $saved_pdf = false;
         $mail_error = '';
         $capture_error = static function ($error) use (&$mail_error) { $mail_error = $error->get_error_message(); };
         add_action('wp_mail_failed', $capture_error);
@@ -258,23 +284,34 @@ class Gift_Delivery
             }
             $emails = WC()->mailer()->get_emails();
             $email = $emails['WC_Email_Course_Gift'] ?? null;
+            $archive_key = self::SENT_PDF_OPTION_PREFIX . $item_id;
+            $archive = base64_encode($bytes);
+            // Save the exact attachment before committing to a send we cannot undo.
+            if (! update_option($archive_key, $archive, false) && get_option($archive_key) !== $archive) {
+                throw new \RuntimeException('Impossibile salvare la copia del voucher.');
+            }
+            $saved_pdf = true;
             if (! $email || ! $email->trigger($order, $item, $path)) {
                 throw new \RuntimeException($mail_error ?: 'Il sistema email ha rifiutato l’invio. Verifica trasporto e abilitazione dell’email Buono regalo corso.');
             }
             $accepted = true;
             $item->update_meta_data('_eva_gift_sent_at', time());
             $item->update_meta_data('_eva_gift_status', 'sent');
+            $item->update_meta_data(self::SENT_PDF_META, 'yes');
             $item->delete_meta_data('_eva_gift_error');
             $this->history($item, $manual ? 'manual' : 'cron', 'sent', '');
             $item->save_meta_data();
             $item->read_meta_data(true);
-            if ('sent' !== $item->get_meta('_eva_gift_status') || ! $item->get_meta('_eva_gift_sent_at')) {
+            if ('sent' !== $item->get_meta('_eva_gift_status') || ! $item->get_meta('_eva_gift_sent_at') || ! $item->get_meta(self::SENT_PDF_META)) {
                 throw new \RuntimeException('Email accettata, ma salvataggio dello storico non riuscito. Verifica la posta inviata prima di riprovare.');
             }
             $this->unschedule($order_id, $item_id);
             return true;
         } catch (\Throwable $error) {
             remove_action('wp_mail_failed', $capture_error);
+            if ($saved_pdf && ! $accepted) {
+                $this->delete_sent_pdf($item_id);
+            }
             $this->failure($order, $item, $error->getMessage(), $manual ? 'manual' : 'cron', $accepted);
             return new \WP_Error('gift', $error->getMessage());
         } finally {

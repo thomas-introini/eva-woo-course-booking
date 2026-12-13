@@ -5,6 +5,7 @@
  * An optional directory argument receives HTML/plain-text previews.
  */
 
+use Eva_Course_Bookings\Gift_Delivery;
 use Eva_Course_Bookings\Plugin;
 use Eva_Course_Bookings\WC_Email_Course_Completed_Order;
 
@@ -143,9 +144,22 @@ try {
     $check(substr_count($html, 'Informazioni corso') === 1, 'Course summary must appear once.');
     $check(str_contains($html, 'Istruzioni ordine ' . $scheduled->get_order_number()), 'Additional-content placeholders must resolve.');
 
-    $pending = $make_order(array(array($virtual_course, array('_eva_pending_booking' => 'yes', '_eva_gift_email' => 'gift@example.test')), array($course, $scheduled_meta)));
-    $notify($pending);
-    $check(count($mails) === 1 && (array) $mails[0]['to'] === array('buyer@example.test'), 'Gift order must send one email only to the purchaser.');
+    $gift_meta = array(
+        '_eva_pending_booking' => 'yes',
+        '_eva_gift_email' => 'gift@example.test',
+        '_eva_gift_data' => array('mode' => 'scheduled', 'date' => '2050-12-25', 'timezone' => 'Europe/Rome'),
+        '_eva_gift_due' => Gift_Delivery::due_at('2050-12-25', 'Europe/Rome'),
+        '_eva_gift_status' => 'awaiting_payment',
+    );
+    $delivery_copy = 'Il buono regalo per «Corso virtuale» verrà inviato il 25/12/2050 alle 08:00.';
+    $pending = $make_order(array(array($virtual_course, $gift_meta), array($course, $scheduled_meta)));
+    $mails = array();
+    $pending->update_status('completed');
+    $customer_mails = array_values(array_filter($mails, static function ($mail) {
+        return array_intersect((array) $mail['to'], array('buyer@example.test', 'gift@example.test')) !== array();
+    }));
+    $check(count($customer_mails) === 1 && (array) $customer_mails[0]['to'] === array('buyer@example.test'), 'Completing a deferred gift order must email only the purchaser among customers.');
+    $check(str_contains($customer_mails[0]['message'], $delivery_copy), 'Completing a deferred gift order must confirm the selected delivery date to the buyer.');
     $html = $email->get_content_html();
     $plain = $email->get_content_plain();
     foreach (array($html, $plain) as $content) {
@@ -179,6 +193,7 @@ try {
     $notify($pending);
     $check(count($mails) === 1 && ! preg_match('/<[^>]+>/', $mails[0]['message']) && str_contains($mails[0]['message'], get_permalink($page_id)), 'Plain-text sending must retain the booking link without HTML.');
     $check(str_contains($mails[0]['message'], 'Fotografia & Luce'), 'Sent plain text must decode HTML entities in WooCommerce order details.');
+    $check(str_contains(preg_replace('/\s+/', ' ', $mails[0]['message']), $delivery_copy), 'Plain-text completion must confirm the selected delivery date.');
     if (! empty($args[0])) {
         file_put_contents($args[0] . '/course-confirmation.txt', $mails[0]['message']);
     }
@@ -192,6 +207,15 @@ try {
     wp_update_post(array('ID' => $page_id, 'post_status' => 'publish', 'post_content' => 'No shortcode'));
     $check(! $email->get_booking_page_url(), 'Pages without the booking shortcode must not be linked.');
     wp_update_post(array('ID' => $page_id, 'post_content' => '[eva_course_bookings_manage]'));
+
+    $gift_item = current($pending->get_items());
+    $gift_item->update_meta_data('_eva_gift_status', 'sent');
+    $gift_item->save_meta_data();
+    $check(! str_contains($email->get_content_html(), $delivery_copy), 'Completed emails must not promise a future delivery for an already-sent gift.');
+
+    $mixed_gift = $make_order(array(array($virtual_course, $gift_meta), array($merchandise)));
+    $notify($mixed_gift);
+    $check(count($mails) === 1 && str_contains($mails[0]['message'], $delivery_copy), 'The standard completion email for a mixed order must also confirm gift delivery.');
 
     $legacy = $make_order(array(array($course)));
     $notify($legacy);

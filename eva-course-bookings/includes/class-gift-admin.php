@@ -18,6 +18,7 @@ class Gift_Admin
         add_action('admin_post_eva_voucher_product', array($this, 'save_course'));
         add_action('wp_ajax_eva_voucher_dimensions', array($this, 'dimensions'));
         add_action('admin_post_eva_voucher_preview', array($this, 'preview'));
+        add_action('admin_post_eva_voucher_sent_pdf', array($this, 'sent_pdf'));
         add_action('admin_post_eva_voucher_send', array($this, 'send'));
     }
 
@@ -172,20 +173,41 @@ class Gift_Admin
             $this->authorize_product($product_id);
             $fields = isset($_POST['voucher']) ? wp_unslash($_POST['voucher']['fields'] ?? array()) : null;
             $pdf_id = isset($_POST['_eva_gift_pdf_id']) ? absint($_POST['_eva_gift_pdf_id']) : null;
-            $bytes = Voucher_Pdf::render($product_id, $data, $fields, $pdf_id);
-            // Discard buffered notices/filters and let the server frame the binary response.
-            while (ob_get_level() > 0 && @ob_end_clean()) {
-            }
-            nocache_headers();
-            header('Content-Type: application/pdf');
-            header('Content-Disposition: inline; filename="anteprima-voucher.pdf"');
-            header('X-Content-Type-Options: nosniff');
-            header_remove('Content-Length');
-            echo $bytes;
-            exit;
+            $this->output_pdf(Voucher_Pdf::render($product_id, $data, $fields, $pdf_id), 'anteprima-voucher.pdf');
         } catch (\Throwable $error) {
             wp_die(esc_html($error->getMessage()), 'Anteprima voucher', array('response' => 400));
         }
+    }
+
+    public function sent_pdf()
+    {
+        $item_id = absint($_POST['item_id'] ?? 0);
+        $this->authorize('eva_sent_gift_pdf_' . $item_id, 'eva_sent_pdf_nonce');
+        $order_id = absint($_POST['order_id'] ?? 0);
+        $order = $order_id ? wc_get_order($order_id) : false;
+        $item = $order ? $order->get_item($item_id) : false;
+        if (! $item instanceof \WC_Order_Item_Product || $item->get_order_id() !== $order_id || 'sent' !== $item->get_meta('_eva_gift_status') || ! $item->get_meta(Gift_Delivery::SENT_PDF_META)) {
+            wp_die('Copia del PDF inviato non disponibile.', '', array('response' => 404));
+        }
+        $bytes = base64_decode((string) get_option(Gift_Delivery::SENT_PDF_OPTION_PREFIX . $item_id, ''), true);
+        if (! $bytes || strncmp($bytes, '%PDF-', 5) !== 0) {
+            wp_die('Copia del PDF inviato non disponibile.', '', array('response' => 404));
+        }
+        $this->output_pdf($bytes, 'voucher-inviato-' . $order_id . '-' . $item_id . '.pdf');
+    }
+
+    private function output_pdf($bytes, $filename)
+    {
+        // Discard buffered notices/filters and let the server frame the binary response.
+        while (ob_get_level() > 0 && @ob_end_clean()) {
+        }
+        nocache_headers();
+        header('Content-Type: application/pdf');
+        header('Content-Disposition: inline; filename="' . $filename . '"');
+        header('X-Content-Type-Options: nosniff');
+        header_remove('Content-Length');
+        echo $bytes;
+        exit;
     }
 
     public function send()
@@ -364,7 +386,11 @@ class Gift_Admin
                     <?php foreach ($history as $event) : ?><p><?php echo esc_html(self::time($event['at']) . ' · ' . $event['source'] . ' · ' . $event['status'] . ($event['user'] ? ' · utente #' . $event['user'] : '') . ' ' . $event['error']); ?></p><?php endforeach; ?>
                 </details></td>
                 <td><form action="<?php echo esc_url(admin_url('admin-post.php')); ?>" method="post" target="_blank">
-                    <?php wp_nonce_field('eva_voucher_settings'); ?><input type="hidden" name="action" value="eva_voucher_preview"><input type="hidden" name="order_id" value="<?php echo esc_attr($order->get_id()); ?>"><input type="hidden" name="item_id" value="<?php echo esc_attr($item->get_id()); ?>"><button class="button">Anteprima</button>
+                    <?php wp_nonce_field('eva_voucher_settings'); ?><input type="hidden" name="order_id" value="<?php echo esc_attr($order->get_id()); ?>"><input type="hidden" name="item_id" value="<?php echo esc_attr($item->get_id()); ?>"><button class="button" name="action" value="eva_voucher_preview">Anteprima</button>
+                    <?php if ('sent' === $state && $item->get_meta(Gift_Delivery::SENT_PDF_META)) : ?>
+                        <?php wp_nonce_field('eva_sent_gift_pdf_' . $item->get_id(), 'eva_sent_pdf_nonce', false); ?>
+                        <button class="button" name="action" value="eva_voucher_sent_pdf">PDF inviato</button>
+                    <?php endif; ?>
                 </form>
                 <?php if (in_array($state, array('scheduled', 'failed', 'review'), true)) : ?>
                     <form action="<?php echo esc_url(admin_url('admin-post.php')); ?>" method="post" class="eva-gift-send" data-confirm="<?php echo esc_attr('review' === $state ? 'Esito incerto: verifica prima che il destinatario non abbia già ricevuto il voucher. Confermi un nuovo invio?' : 'Inviare subito il buono regalo?'); ?>">

@@ -2,7 +2,8 @@
 defined('ABSPATH') || exit;
 echo wp_strip_all_tags($email_heading) . "\n\n";
 echo 'Ciao ' . $gift['recipient'] . ",\n\n";
-echo $gift['sender'] . ' ti ha regalato ' . $course . ' per ' . $quantity . " partecipanti.\n\n";
+echo 'Hai ricevuto in regalo ' . $course . ' per ' . $quantity . (1 === $quantity ? ' partecipante' : ' partecipanti') . ".\n";
+echo 'Mittente del regalo: ' . $gift['sender'] . "\n\n";
 if ($gift['note'] !== '') {
     echo $gift['note'] . "\n\n";
 }

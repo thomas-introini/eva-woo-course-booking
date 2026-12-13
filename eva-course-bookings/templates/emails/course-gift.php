@@ -3,7 +3,8 @@ defined('ABSPATH') || exit;
 do_action('woocommerce_email_header', $email_heading, $email);
 ?>
 <p>Ciao <?php echo esc_html($gift['recipient']); ?>,</p>
-<p><?php echo esc_html($gift['sender']); ?> ti ha regalato <strong><?php echo esc_html($course); ?></strong> per <?php echo esc_html($quantity); ?> partecipanti.</p>
+<p>Hai ricevuto in regalo <strong><?php echo esc_html($course); ?></strong> per <?php echo esc_html($quantity); ?> <?php echo 1 === $quantity ? 'partecipante' : 'partecipanti'; ?>.<br>
+Mittente del regalo: <?php echo esc_html($gift['sender']); ?></p>
 <?php if ($gift['note'] !== '') : ?>
     <blockquote><?php echo nl2br(esc_html($gift['note'])); ?></blockquote>
 <?php endif; ?>
